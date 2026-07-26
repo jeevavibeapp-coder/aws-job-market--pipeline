@@ -1,7 +1,11 @@
+import sys
+
+sys.path.insert(0, ".")
+
 import glob
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import col, explode
-
+from src.transform.data_quality import run_all_checks
 
 def get_spark_session():
     spark = SparkSession.builder.appName("job_market_transform").getOrCreate()
@@ -38,7 +42,9 @@ def transform_jobs(spark, raw_file_paths):
         col("ingested_at_utc"),
     )
 
-    return curated_df
+    deduplicated_df = curated_df.orderBy(col("ingested_at_utc").desc()).dropDuplicates(["job_id"])
+
+    return deduplicated_df
 
 
 if __name__ == "__main__":
@@ -52,7 +58,12 @@ if __name__ == "__main__":
     print("Curated row count: " + str(curated_df.count()))
     curated_df.show(10, truncate=False)
 
-    curated_df.write.mode("overwrite").parquet("data/curated/jobs")
-    print("Saved curated data to data/curated/jobs")
+    quality_passed = run_all_checks(curated_df)
+
+    if quality_passed:
+        curated_df.write.mode("overwrite").parquet("data/curated/jobs")
+        print("Saved curated data to data/curated/jobs")
+    else:
+        print("Save skipped due to data quality failures")
 
     spark.stop()
